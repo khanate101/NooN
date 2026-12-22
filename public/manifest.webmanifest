@@ -1,0 +1,11 @@
+{
+  "name": "نُون | بقالتك أقرب",
+  "short_name": "نُون",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fff9f1",
+  "theme_color": "#073b46",
+  "icons": []
+}
