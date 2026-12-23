@@ -27,16 +27,91 @@ function order_payload(int $id): array {
     $q->execute([$id]); $o=$q->fetch(); if(!$o)return [];
     $q=db()->prepare("SELECT product_name,variant_name,qty,unit_price,line_total FROM order_items WHERE order_id=?");$q->execute([$id]);$o['items']=$q->fetchAll();return $o;
 }
+
+function normalize_sa_phone(string $value): string {
+    $phone=preg_replace('/\\D/','',$value)??'';
+    if(str_starts_with($phone,'00'))$phone=substr($phone,2);
+    if(str_starts_with($phone,'0'))$phone='966'.substr($phone,1);
+    elseif(str_starts_with($phone,'5'))$phone='966'.$phone;
+    return $phone;
+}
+function require_whatsapp_bridge(): void {
+    $expected=envv('WHATSAPP_BRIDGE_TOKEN','');
+    $header=$_SERVER['HTTP_AUTHORIZATION']??'';
+    $provided=preg_match('/Bearer\\s+(.+)/i',$header,$m)?trim($m[1]):'';
+    if(strlen($expected)<32 || !$provided || !hash_equals($expected,$provided)) {
+        respond(['error'=>'غير مصرح لخدمة واتساب'],401);
+    }
+}
+
 $path=trim(parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)??'/','/');
 $method=$_SERVER['REQUEST_METHOD'];
 try {
  if($path==='api/health')respond(['ok'=>true,'service'=>'NooN API','time'=>date(DATE_ATOM)]);
+
+ if($path==='api/auth/phone/request'&&$method==='POST'){
+  $d=input_json();$phone=normalize_sa_phone((string)($d['phone']??''));
+  if(!preg_match('/^9665[0-9]{8}$/',$phone))respond(['error'=>'أدخل رقم جوال سعودي صحيحاً يبدأ بـ 05 أو 9665'],422);
+  $secret=envv('APP_KEY','');
+  if(strlen($secret)<32)respond(['error'=>'إعداد APP_KEY غير مكتمل على الخادم'],503);
+  $q=db()->prepare("SELECT COUNT(*) FROM phone_verifications WHERE phone=? AND created_at>DATE_SUB(NOW(),INTERVAL 1 HOUR)");
+  $q->execute([$phone]);if((int)$q->fetchColumn()>=5)respond(['error'=>'تجاوزت عدد طلبات الرمز. حاول بعد ساعة.'],429);
+  $q=db()->prepare("SELECT created_at FROM phone_verifications WHERE phone=?");$q->execute([$phone]);$last=$q->fetchColumn();
+  if($last && strtotime((string)$last)>time()-60)respond(['error'=>'انتظر دقيقة قبل طلب رمز جديد'],429);
+  $q=db()->prepare("SELECT id FROM users WHERE phone=? LIMIT 1");$q->execute([$phone]);
+  if($q->fetchColumn())respond(['error'=>'هذا الرقم مسجل مسبقاً. سجّل الدخول بدلاً من إنشاء حساب جديد.'],409);
+  $code=str_pad((string)random_int(0,999999),6,'0',STR_PAD_LEFT);
+  $pdo=db();$pdo->beginTransaction();
+  try{
+   $pdo->prepare("DELETE FROM whatsapp_outbox WHERE phone=? AND status='pending'")->execute([$phone]);
+   $pdo->prepare("INSERT INTO phone_verifications(phone,code_hash,expires_at,attempts,verified_at,created_at) VALUES(?,?,DATE_ADD(NOW(),INTERVAL 5 MINUTE),0,NULL,NOW()) ON DUPLICATE KEY UPDATE code_hash=VALUES(code_hash),expires_at=VALUES(expires_at),attempts=0,verified_at=NULL,created_at=NOW()")
+       ->execute([$phone,hash_hmac('sha256',$code,$secret)]);
+   $pdo->prepare("INSERT INTO whatsapp_outbox(phone,message) VALUES(?,?)")
+       ->execute([$phone,"رمز التحقق الخاص بحسابك في نُون هو: ".$code."\nصالح لمدة 5 دقائق. لا تشاركه مع أي شخص."]);
+   $pdo->commit();
+  }catch(Throwable $e){$pdo->rollBack();throw $e;}
+  respond(['ok'=>true,'message'=>'تم تجهيز طلب إرسال الرمز. سيصلك عبر واتساب إذا كان جسر الهاتف متصلاً.'],202);
+ }
+ if($path==='api/auth/phone/verify'&&$method==='POST'){
+  $d=input_json();$phone=normalize_sa_phone((string)($d['phone']??''));$code=trim((string)($d['code']??''));
+  if(!preg_match('/^9665[0-9]{8}$/',$phone)||!preg_match('/^[0-9]{6}$/',$code))respond(['error'=>'رقم الجوال أو رمز التحقق غير صحيح'],422);
+  $secret=envv('APP_KEY','');$q=db()->prepare("SELECT code_hash,attempts FROM phone_verifications WHERE phone=? AND expires_at>NOW() AND verified_at IS NULL");
+  $q->execute([$phone]);$row=$q->fetch();
+  if(!$row||(int)$row['attempts']>=5)respond(['error'=>'انتهت صلاحية الرمز أو تجاوزت عدد المحاولات. اطلب رمزاً جديداً.'],422);
+  $hash=hash_hmac('sha256',$code,$secret);
+  if(!hash_equals((string)$row['code_hash'],$hash)){
+   db()->prepare("UPDATE phone_verifications SET attempts=attempts+1 WHERE phone=?")->execute([$phone]);
+   respond(['error'=>'رمز التحقق غير صحيح'],422);
+  }
+  db()->prepare("UPDATE phone_verifications SET verified_at=NOW() WHERE phone=?")->execute([$phone]);
+  respond(['ok'=>true,'phoneVerified'=>true,'message'=>'تم التحقق من رقم الجوال بنجاح']);
+ }
+ if($path==='api/whatsapp-bridge/jobs'&&$method==='GET'){
+  require_whatsapp_bridge();$pdo=db();$pdo->beginTransaction();
+  try{
+   $rows=$pdo->query("SELECT id,phone,message FROM whatsapp_outbox WHERE attempts<5 AND available_at<=NOW() AND (status='pending' OR (status='sending' AND claimed_until<NOW())) ORDER BY id ASC LIMIT 5 FOR UPDATE")->fetchAll();
+   if($rows){$ids=array_map(fn($r)=>(int)$r['id'],$rows);$marks=implode(',',array_fill(0,count($ids),'?'));
+    $pdo->prepare("UPDATE whatsapp_outbox SET status='sending',attempts=attempts+1,claimed_until=DATE_ADD(NOW(),INTERVAL 90 SECOND) WHERE id IN ($marks)")->execute($ids);
+   }
+   $pdo->commit();respond(['jobs'=>$rows]);
+  }catch(Throwable $e){$pdo->rollBack();throw $e;}
+ }
+ if($path==='api/whatsapp-bridge/ack'&&$method==='POST'){
+  require_whatsapp_bridge();$d=input_json();$id=(int)($d['id']??0);
+  if($id<1)respond(['error'=>'معرف المهمة غير صحيح'],422);
+  if(!empty($d['success']))db()->prepare("DELETE FROM whatsapp_outbox WHERE id=?")->execute([$id]);
+  else db()->prepare("UPDATE whatsapp_outbox SET status=IF(attempts>=5,'failed','pending'),available_at=DATE_ADD(NOW(),INTERVAL 20 SECOND),claimed_until=NULL WHERE id=?")->execute([$id]);
+  respond(['ok'=>true]);
+ }
+
  if($path==='api/auth/register'&&$method==='POST'){
-  $d=input_json();$name=trim($d['name']??'');$phone=trim($d['phone']??'');$password=(string)($d['password']??'');
+  $d=input_json();$name=trim($d['name']??'');$phone=normalize_sa_phone((string)($d['phone']??''));$password=(string)($d['password']??'');
+  $verified=db()->prepare("SELECT verified_at FROM phone_verifications WHERE phone=? AND verified_at IS NOT NULL AND verified_at>DATE_SUB(NOW(),INTERVAL 15 MINUTE)");$verified->execute([$phone]);
+  if(!$verified->fetchColumn())respond(['error'=>'تحقق من رقم جوالك أولاً قبل إنشاء الحساب'],403);
   if($name===''||$phone===''||strlen($password)<8)respond(['error'=>'أدخل الاسم ورقم الجوال وكلمة مرور لا تقل عن 8 أحرف'],422);
   $q=db()->prepare("INSERT INTO users(name,phone,email,password_hash) VALUES(?,?,?,?)");
   try{$q->execute([$name,$phone,$d['email']??null,password_hash($password,PASSWORD_DEFAULT)]);}catch(PDOException $e){respond(['error'=>'رقم الجوال أو البريد مسجل مسبقاً'],409);}
-  $id=(int)db()->lastInsertId();respond(['token'=>issue_session($id),'user'=>['id'=>$id,'name'=>$name,'phone'=>$phone,'role'=>'customer']],201);
+  $id=(int)db()->lastInsertId();db()->prepare('DELETE FROM phone_verifications WHERE phone=?')->execute([$phone]);respond(['token'=>issue_session($id),'user'=>['id'=>$id,'name'=>$name,'phone'=>$phone,'role'=>'customer']],201);
  }
  if($path==='api/auth/login'&&$method==='POST'){
   $d=input_json();$q=db()->prepare("SELECT id,name,phone,email,password_hash,role,is_active FROM users WHERE phone=? OR email=? LIMIT 1");$q->execute([trim($d['identity']??''),trim($d['identity']??'')]);$u=$q->fetch();
