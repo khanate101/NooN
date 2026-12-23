@@ -58,7 +58,7 @@ try {
   $q=db()->prepare("SELECT COUNT(*) FROM phone_verification_requests WHERE phone=? AND created_at>DATE_SUB(NOW(),INTERVAL 1 HOUR)");
   $q->execute([$phone]);if((int)$q->fetchColumn()>=5)respond(['error'=>'تجاوزت عدد طلبات الرمز. حاول بعد ساعة.'],429);
   $q=db()->prepare("SELECT COUNT(*) FROM phone_verification_requests WHERE ip_address=? AND created_at>DATE_SUB(NOW(),INTERVAL 1 HOUR)");
-  $q->execute([$ip]);if((int)$q->fetchColumn()>=20)respond(['error'=>'تم تجاوز حد طلبات التحقق من هذا الاتصال. حاول لاحقاً.'],429);
+  $q->execute([$ip]);if((int)$q->fetchColumn()>=60)respond(['error'=>'تم تجاوز حد طلبات التحقق من هذا الاتصال. حاول لاحقاً.'],429);
   $q=db()->prepare("SELECT created_at FROM phone_verification_requests WHERE phone=? ORDER BY id DESC LIMIT 1");$q->execute([$phone]);$last=$q->fetchColumn();
   if($last && strtotime((string)$last)>time()-60)respond(['error'=>'انتظر دقيقة قبل طلب رمز جديد'],429);
   $q=db()->prepare("SELECT id FROM users WHERE phone=? LIMIT 1");$q->execute([$phone]);
@@ -119,7 +119,7 @@ try {
   $id=(int)db()->lastInsertId();db()->prepare('DELETE FROM phone_verifications WHERE phone=?')->execute([$phone]);respond(['token'=>issue_session($id),'user'=>['id'=>$id,'name'=>$name,'phone'=>$phone,'role'=>'customer']],201);
  }
  if($path==='api/auth/login'&&$method==='POST'){
-  $d=input_json();$identity=trim((string)($d['identity']??''));$normalizedIdentity=normalize_sa_phone($identity);$q=db()->prepare("SELECT id,name,phone,email,password_hash,role,is_active FROM users WHERE phone=? OR email=? LIMIT 1");$q->execute([$normalizedIdentity,$identity]);$u=$q->fetch();
+  $d=input_json();$identity=trim((string)($d['identity']??''));$normalizedIdentity=normalize_sa_phone($identity);$q=db()->prepare("SELECT id,name,phone,email,password_hash,role,is_active FROM users WHERE phone IN (?,?) OR email=? LIMIT 1");$q->execute([$normalizedIdentity,$identity,$identity]);$u=$q->fetch();
   if(!$u||!$u['is_active']||!password_verify((string)($d['password']??''),$u['password_hash']))respond(['error'=>'بيانات الدخول غير صحيحة'],401);
   respond(['token'=>issue_session((int)$u['id']),'user'=>['id'=>(int)$u['id'],'name'=>$u['name'],'phone'=>$u['phone'],'role'=>$u['role']]]);
  }
