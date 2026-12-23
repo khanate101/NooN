@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS whatsapp_outbox (
 CREATE TABLE IF NOT EXISTS phone_verification_requests (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   phone VARCHAR(20) NOT NULL,
+  ip_address VARCHAR(45) NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  INDEX idx_phone_verification_requests_rate (phone, created_at)
+  INDEX idx_phone_verification_requests_rate (phone, created_at),
+  INDEX idx_phone_verification_requests_ip (ip_address, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
