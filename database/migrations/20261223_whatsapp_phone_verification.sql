@@ -23,3 +23,10 @@ CREATE TABLE IF NOT EXISTS whatsapp_outbox (
   INDEX idx_whatsapp_outbox_queue (status, available_at, claimed_until),
   INDEX idx_whatsapp_outbox_phone_created (phone, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS phone_verification_requests (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  phone VARCHAR(20) NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_phone_verification_requests_rate (phone, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
