@@ -1,0 +1,13 @@
+{
+  "name": "noon/grocery-platform",
+  "description": "NooN Arabic grocery platform",
+  "type": "project",
+  "require": {
+    "php": "^8.2",
+    "phpmailer/phpmailer": "^6.10"
+  },
+  "config": {
+    "optimize-autoloader": true,
+    "sort-packages": true
+  }
+}
