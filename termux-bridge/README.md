@@ -18,6 +18,8 @@ npm install
 npm start
 ```
 
+قبل بدء الهاتف، أنشئ رمزاً مشتركاً من Termux بالأمر `openssl rand -hex 32`، ثم ضع القيمة نفسها في إعدادات `.env` على استضافة الموقع تحت `WHATSAPP_BRIDGE_TOKEN` وفي `.env` على الهاتف. لا ترسل هذا الرمز لأي شخص.
+
 املأ:
 - NOON_API_BASE: عنوان API للموقع، مثال https://example.com/api
 - NOON_BRIDGE_TOKEN: نفس الرمز السري الموجود في .env على استضافة PHP تحت WHATSAPP_BRIDGE_TOKEN.
