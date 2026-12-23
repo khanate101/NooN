@@ -1,6 +1,5 @@
 import 'dotenv/config'
 import makeWASocket, {
-  Browsers,
   DisconnectReason,
   useMultiFileAuthState
 } from '@whiskeysockets/baileys'
@@ -88,7 +87,6 @@ async function connect() {
   const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR)
   socket = makeWASocket({
     auth: state,
-    browser: Browsers.android('NooN Termux'),
     markOnlineOnConnect: false,
     syncFullHistory: false
   })
