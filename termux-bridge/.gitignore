@@ -1,4 +1,0 @@
-.env
-auth_info_baileys/
-node_modules/
-*.log
