@@ -54,8 +54,11 @@ try {
   if(!preg_match('/^9665[0-9]{8}$/',$phone))respond(['error'=>'أدخل رقم جوال سعودي صحيحاً يبدأ بـ 05 أو 9665'],422);
   $secret=envv('APP_KEY','');
   if(strlen($secret)<32)respond(['error'=>'إعداد APP_KEY غير مكتمل على الخادم'],503);
+  $ip=substr((string)($_SERVER['REMOTE_ADDR']??''),0,45);
   $q=db()->prepare("SELECT COUNT(*) FROM phone_verification_requests WHERE phone=? AND created_at>DATE_SUB(NOW(),INTERVAL 1 HOUR)");
   $q->execute([$phone]);if((int)$q->fetchColumn()>=5)respond(['error'=>'تجاوزت عدد طلبات الرمز. حاول بعد ساعة.'],429);
+  $q=db()->prepare("SELECT COUNT(*) FROM phone_verification_requests WHERE ip_address=? AND created_at>DATE_SUB(NOW(),INTERVAL 1 HOUR)");
+  $q->execute([$ip]);if((int)$q->fetchColumn()>=20)respond(['error'=>'تم تجاوز حد طلبات التحقق من هذا الاتصال. حاول لاحقاً.'],429);
   $q=db()->prepare("SELECT created_at FROM phone_verification_requests WHERE phone=? ORDER BY id DESC LIMIT 1");$q->execute([$phone]);$last=$q->fetchColumn();
   if($last && strtotime((string)$last)>time()-60)respond(['error'=>'انتظر دقيقة قبل طلب رمز جديد'],429);
   $q=db()->prepare("SELECT id FROM users WHERE phone=? LIMIT 1");$q->execute([$phone]);
@@ -68,6 +71,8 @@ try {
        ->execute([$phone,hash_hmac('sha256',$code,$secret)]);
    $pdo->prepare("INSERT INTO whatsapp_outbox(phone,message) VALUES(?,?)")
        ->execute([$phone,"رمز التحقق الخاص بحسابك في نُون هو: ".$code."\nصالح لمدة 5 دقائق. لا تشاركه مع أي شخص."]);
+   $pdo->prepare("INSERT INTO phone_verification_requests(phone,ip_address) VALUES(?,?)")->execute([$phone,$ip?:null]);
+   $pdo->prepare("DELETE FROM phone_verification_requests WHERE created_at<DATE_SUB(NOW(),INTERVAL 7 DAY)")->execute();
    $pdo->commit();
   }catch(Throwable $e){$pdo->rollBack();throw $e;}
   respond(['ok'=>true,'message'=>'تم تجهيز طلب إرسال الرمز. سيصلك عبر واتساب إذا كان جسر الهاتف متصلاً.'],202);
